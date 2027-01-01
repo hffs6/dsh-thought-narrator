@@ -1,0 +1,30 @@
+# Dependencies
+node_modules/
+
+# Local environment and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa
+id_ed25519
+
+# Logs and local reports
+*.log
+coverage/
+*.tmp
+*.bak
+
+# Local build and test caches
+dist/
+*.tsbuildinfo
+.cache/
+
+# Editor and operating-system files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

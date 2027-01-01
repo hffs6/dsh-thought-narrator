@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36">
+  <defs>
+    <linearGradient id="tn-bubble-gradient" x1="6" y1="7" x2="30" y2="29" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#5865e8"/>
+      <stop offset="0.55" stop-color="#6d74da"/>
+      <stop offset="1" stop-color="#22a6b8"/>
+    </linearGradient>
+  </defs>
+  <path d="M11.2 7.5h13.6a5.7 5.7 0 0 1 5.7 5.7v6.9a5.7 5.7 0 0 1-5.7 5.7h-6.1l-6.2 4.55c-.62.46-1.5.01-1.5-.77v-3.86a5.7 5.7 0 0 1-4.5-5.62v-6.9a5.7 5.7 0 0 1 5.7-5.7z" fill="url(#tn-bubble-gradient)"/>
+  <circle cx="11.5" cy="16.7" r="1.75" fill="#fff" fill-opacity=".96"/>
+  <circle cx="18" cy="16.7" r="1.75" fill="#fff" fill-opacity=".86"/>
+  <circle cx="24.5" cy="16.7" r="1.75" fill="#fff" fill-opacity=".76"/>
+</svg>

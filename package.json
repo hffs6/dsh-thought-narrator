@@ -1,0 +1,47 @@
+{
+  "name": "dsh-thought-narrator",
+  "version": "0.7.0",
+  "private": true,
+  "description": "DeepSeek Harness 思考旁白：用一句具体中文说明模型当前动作；上下文面板可见时停靠其下方，关闭时以 300–420px 自适应宽度排在任务框上方的正常流中并与输入框右对齐。v0.7 支持可关闭的模型任务进度估算：按清单完成项、当前任务与推理/工具证据估算进行中项推进比例，显示约数与估算时机，并在插件状态中记录实际 token 消耗；模型不可用或关闭估算时回退到 10% 的保守单项折算。",
+  "type": "module",
+  "main": "./lib/index.js",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/hffs6/dsh-thought-narrator.git"
+  },
+  "homepage": "https://github.com/hffs6/dsh-thought-narrator#readme",
+  "bugs": {
+    "url": "https://github.com/hffs6/dsh-thought-narrator/issues"
+  },
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md",
+    "README.en.md"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "check": "node --check lib/index.js && node --check lib/narrator.js && node --check lib/client.js && node --check lib/progress.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true
+    }
+  }
+}

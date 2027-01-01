@@ -1,0 +1,4 @@
+# dsh-thought-narrator: 把插件挂到 DSH 的 Cordis 配置树。
+- insert:
+    - id: thought-narrator
+      name: dsh-thought-narrator
