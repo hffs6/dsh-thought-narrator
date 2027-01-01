@@ -207,68 +207,95 @@ test('style preference is normalized, persisted, and reset with all preferences'
   assert.equal(store.get(internals.STYLE_KEY), 'compact')
   assert.equal(internals.readStyle(), 'compact')
   assert.equal(internals.writeStyle('unknown'), 'natural')
-  internals.updateAppearance({ width: 500, opacity: 65 })
+  internals.updateAppearance({ widths: { dock: 500 }, opacity: 65 })
   internals.writeTipDismissed(true)
   const reset = internals.resetAllPreferences()
   assert.equal(internals.readStyle(), 'natural')
   assert.equal(store.get(internals.STYLE_KEY), 'natural')
   assert.equal(internals.readTipDismissed(), false)
   assert.equal(store.get(internals.TIP_KEY), '0')
-  assert.equal(plain(reset).width, null)
+  assert.equal(plain(reset).widths.dock, null)
+  assert.equal(plain(reset).widths.inline, null)
   assert.equal(plain(reset).opacity, 90)
 })
 
-test('appearance values are clamped, persisted, merged, and resettable', () => {
+test('appearance values are clamped, persisted, merged per layout, and resettable', () => {
   const { exports, store } = loadClientBundle()
   const internals = exports.__internals
   assert.deepEqual(plain(internals.defaultAppearance()), {
-    left: null, top: null, manualMode: null, width: null,
-    fontSize: 12.5, opacity: 90, locked: false, sizeLocked: false, hidden: false,
+    left: null, top: null, manualMode: null,
+    widths: { dock: null, inline: null },
+    fontSizes: { dock: 12.5, inline: 12.5 },
+    sizeLocks: { dock: false, inline: false },
+    opacity: 90, locked: false, hidden: false,
   })
-  const normalized = plain(internals.normalizeAppearance({
+  const legacy = plain(internals.normalizeAppearance({
     left: -5.4, top: 999999, manualMode: 'strip', width: 9999,
     fontSize: 99, opacity: 1, locked: true, sizeLocked: true, hidden: true,
   }))
-  assert.equal(normalized.left, 0)
-  assert.equal(normalized.top, 100000)
-  assert.equal(normalized.manualMode, 'strip')
-  assert.equal(normalized.width, 760)
-  assert.equal(normalized.fontSize, 16)
-  assert.equal(normalized.opacity, 45)
-  assert.equal(normalized.locked, true)
-  assert.equal(normalized.sizeLocked, true)
-  assert.equal(normalized.hidden, true)
+  assert.equal(legacy.left, 0)
+  assert.equal(legacy.top, 100000)
+  assert.equal(legacy.manualMode, 'strip')
+  assert.deepEqual(legacy.widths, { dock: null, inline: 960 }, 'legacy strip drag width migrates to the inline surface and clamps at 960')
+  assert.deepEqual(legacy.fontSizes, { dock: 16, inline: 16 }, 'legacy shared font migrates to both layouts')
+  assert.deepEqual(legacy.sizeLocks, { dock: true, inline: true }, 'legacy shared size lock migrates to both layouts')
+  assert.equal(legacy.opacity, 45)
+  assert.equal(legacy.locked, true)
+  assert.equal(legacy.hidden, true)
+  assert.equal('width' in legacy, false)
+  assert.equal('fontSize' in legacy, false)
+  assert.equal('sizeLocked' in legacy, false)
+
+  const legacyDock = plain(internals.normalizeAppearance({ width: 500, fontSize: 14, sizeLocked: true }))
+  assert.deepEqual(legacyDock.widths, { dock: 500, inline: null }, 'an untagged legacy width stays on the docked layout')
+  assert.deepEqual(legacyDock.fontSizes, { dock: 14, inline: 14 })
+  assert.deepEqual(legacyDock.sizeLocks, { dock: true, inline: true })
+
   const malformed = plain(internals.normalizeAppearance({ left: 'no', width: 'wide', fontSize: -2, opacity: 0, manualMode: 'other' }))
   assert.equal(malformed.left, null)
   assert.equal(malformed.manualMode, null)
-  assert.equal(malformed.width, null)
-  assert.equal(malformed.fontSize, 12.5)
+  assert.deepEqual(malformed.widths, { dock: null, inline: null })
+  assert.deepEqual(malformed.fontSizes, { dock: 12.5, inline: 12.5 })
   assert.equal(malformed.opacity, 90)
-  assert.equal(malformed.sizeLocked, false)
+  assert.deepEqual(malformed.sizeLocks, { dock: false, inline: false })
 
-  const updated = internals.updateAppearance({ left: 123.4, top: 55.6, width: 480, fontSize: 13.5, opacity: 60, locked: true, sizeLocked: true, manualMode: 'dock' })
+  const updated = internals.updateAppearance({
+    left: 123.4, top: 55.6,
+    widths: { dock: 480, inline: 720 },
+    fontSizes: { dock: 13.5, inline: 15 },
+    opacity: 60, locked: true, sizeLocks: { dock: true, inline: false }, manualMode: 'dock',
+  })
   assert.equal(updated.left, 123)
   assert.equal(updated.top, 56)
-  assert.equal(updated.width, 480)
-  assert.equal(updated.fontSize, 13.5)
+  assert.deepEqual(plain(updated.widths), { dock: 480, inline: 720 })
+  assert.deepEqual(plain(updated.fontSizes), { dock: 13.5, inline: 15 })
   assert.equal(updated.opacity, 60)
-  assert.equal(updated.sizeLocked, true)
-  assert.equal(JSON.parse(store.get(internals.APPEARANCE_KEY)).width, 480)
+  assert.deepEqual(plain(updated.sizeLocks), { dock: true, inline: false })
+  assert.deepEqual(JSON.parse(store.get(internals.APPEARANCE_KEY)).widths, { dock: 480, inline: 720 })
   assert.equal(internals.readAppearance().locked, true)
-  assert.equal(internals.readAppearance().sizeLocked, true)
-  internals.updateAppearance({ locked: false })
-  assert.equal(internals.readAppearance().locked, false)
-  assert.equal(internals.readAppearance().sizeLocked, true, 'position lock and size lock must stay independent')
+  assert.equal(internals.readAppearance().sizeLocks.dock, true)
+
+  internals.updateAppearance({ widths: { inline: 840 } })
+  assert.deepEqual(plain(internals.readAppearance().widths), { dock: 480, inline: 840 }, 'updating one width keeps the other layout')
+  internals.updateAppearance({ fontSizes: { dock: 14 } })
+  assert.deepEqual(plain(internals.readAppearance().fontSizes), { dock: 14, inline: 15 }, 'updating one font size keeps the other layout')
+  internals.updateAppearance({ sizeLocks: { inline: true } })
+  assert.deepEqual(plain(internals.readAppearance().sizeLocks), { dock: true, inline: true }, 'updating one size lock keeps the other layout')
+  internals.updateAppearance({ locked: false, sizeLocks: { dock: false } })
+  assert.equal(internals.readAppearance().locked, false, 'position lock is independent from either size lock')
+  assert.deepEqual(plain(internals.readAppearance().sizeLocks), { dock: false, inline: true })
   internals.updateAppearance({ opacity: 100 })
-  assert.equal(internals.readAppearance().width, 480, 'partial update must preserve untouched fields')
-  assert.equal(internals.readAppearance().sizeLocked, true)
+  assert.equal(internals.readAppearance().widths.dock, 480, 'partial update must preserve untouched fields')
+  assert.equal(internals.readAppearance().widths.inline, 840)
+  assert.equal(internals.readAppearance().sizeLocks.inline, true)
   assert.equal(internals.readAppearance().opacity, 100)
   const reset = internals.resetAppearance()
-  assert.equal(reset.width, null)
+  assert.deepEqual(plain(reset.widths), { dock: null, inline: null })
+  assert.deepEqual(plain(reset.fontSizes), { dock: 12.5, inline: 12.5 })
+  assert.deepEqual(plain(reset.sizeLocks), { dock: false, inline: false })
   assert.equal(reset.left, null)
   assert.equal(reset.opacity, 90)
   assert.equal(internals.readAppearance().locked, false)
-  assert.equal(internals.readAppearance().sizeLocked, false)
 })
 
 test('appearance-only reset keeps narration style and permanent tip opt-out', () => {
@@ -276,12 +303,16 @@ test('appearance-only reset keeps narration style and permanent tip opt-out', ()
   const internals = exports.__internals
   internals.writeStyle('compact')
   internals.writeTipDismissed(true)
-  internals.updateAppearance({ width: 420, fontSize: 14, opacity: 60, locked: true, sizeLocked: true, hidden: true, left: 10, top: 20, manualMode: 'dock' })
+  internals.updateAppearance({
+    widths: { dock: 360, inline: 640 }, fontSizes: { dock: 13, inline: 15 },
+    opacity: 60, locked: true, sizeLocks: { dock: true, inline: true }, hidden: true, left: 10, top: 20, manualMode: 'dock',
+  })
   const reset = plain(internals.resetAppearance())
-  assert.equal(reset.width, null)
+  assert.deepEqual(reset.widths, { dock: null, inline: null })
+  assert.deepEqual(reset.fontSizes, { dock: 12.5, inline: 12.5 })
+  assert.deepEqual(reset.sizeLocks, { dock: false, inline: false })
   assert.equal(reset.left, null)
   assert.equal(reset.locked, false)
-  assert.equal(reset.sizeLocked, false)
   assert.equal(reset.hidden, false)
   assert.equal(internals.readStyle(), 'compact')
   assert.equal(internals.readTipDismissed(), true)
@@ -588,14 +619,18 @@ test('a running turn with every checklist item done shows 90 percent finishing, 
   assert.equal(textOf(byClass(tree, 'tn-status')[0]), '进行中 · 思考')
 })
 
-test('right-click settings menu owns style, width, font size, opacity, locking, resets, and hiding', () => {
+test('right-click settings menu edits only the current layout size, while position and opacity stay shared', () => {
   const { exports } = loadClientBundle()
   const internals = exports.__internals
-  const appearance = internals.normalizeAppearance({ fontSize: 13, opacity: 75 })
+  const appearance = internals.normalizeAppearance({
+    widths: { dock: 320, inline: 520 },
+    fontSizes: { dock: 13, inline: 15 },
+    sizeLocks: { dock: false, inline: true },
+    locked: false, opacity: 75,
+  })
   const calls = { style: [], change: [], progress: [], close: 0, position: 0, size: 0, hide: 0, all: 0 }
-  const tree = internals.NarratorMenu({
-    appearance, style: 'natural', currentWidth: 300, left: 40, top: 50, menuRef: null,
-    progressEnabled: true,
+  const menuProps = {
+    appearance, style: 'natural', left: 40, top: 50, menuRef: null,
     onStyleChange(value) { calls.style.push(value) },
     onChange(patch) { calls.change.push(plain(patch)) },
     onProgressChange(value) { calls.progress.push(value) },
@@ -604,11 +639,12 @@ test('right-click settings menu owns style, width, font size, opacity, locking, 
     onResetSize() { calls.size++ },
     onHide() { calls.hide++ },
     onResetAll() { calls.all++ },
-  })
+  }
+  const tree = internals.NarratorMenu({ ...menuProps, surface: 'dock', currentWidth: 320, progressEnabled: true })
   assert.equal(tree.props.role, 'dialog')
   assert.equal(tree.props.style.left, '40px')
   assert.equal(tree.props.style.top, '50px')
-  assert.match(textOf(tree), /右键设置|语句风格|面板宽度|自动 · 300 px|字号|背景不透明度|锁定位置|恢复默认位置|恢复默认大小|暂时隐藏|全部重置/)
+  assert.match(textOf(tree), /语句风格|面板宽度 · 上下文显示时|320 px|字号 · 上下文显示时|13 px|背景不透明度|锁定位置，防止误拖|锁定大小，防止误改|用模型估算实际任务进度|恢复默认位置|恢复当前默认大小|暂时隐藏|全部重置/)
   assert.equal(buttonByText(tree, '×').length, 1)
   buttonByText(tree, '×')[0].props.onClick()
   buttonByText(tree, '自然句')[0].props.onClick()
@@ -618,43 +654,76 @@ test('right-click settings menu owns style, width, font size, opacity, locking, 
   assert.equal(buttonByText(tree, '精简短语')[0].props['aria-pressed'], 'false')
   const ranges = nodesOf(tree).filter((node) => node.type === 'input' && node.props.type === 'range')
   assert.deepEqual(ranges.map((node) => node.props['aria-label']), ['面板宽度', '字号', '背景不透明度'])
+  assert.deepEqual(ranges.map((node) => node.props.value), [320, 13, 75], 'the dock menu shows only dock width and font size')
   ranges[0].props.onChange({ target: { value: '420' } })
   ranges[1].props.onChange({ target: { value: '14' } })
   ranges[2].props.onChange({ target: { value: '65' } })
-  assert.deepEqual(calls.change, [{ width: 420 }, { fontSize: 14 }, { opacity: 65 }])
+  assert.deepEqual(calls.change, [
+    { widths: { dock: 420 } },
+    { fontSizes: { dock: 14 } },
+    { opacity: 65 },
+  ])
+  assert.equal(calls.change[0].widths.inline, undefined, 'a dock width change must not overwrite the hidden-context width')
+  assert.equal(calls.change[1].fontSizes.inline, undefined, 'a dock font change must not overwrite the hidden-context font')
+  assert.equal(calls.change[0].fontSizes, undefined)
   const checkboxes = nodesOf(tree).filter((node) => node.type === 'input' && node.props.type === 'checkbox')
   assert.equal(checkboxes.length, 3)
   assert.match(textOf(tree), /锁定位置，防止误拖/)
   assert.match(textOf(tree), /锁定大小，防止误改/)
   assert.match(textOf(tree), /用模型估算实际任务进度/)
+  assert.equal(checkboxes[0].props.checked, false)
+  assert.equal(checkboxes[1].props.checked, false, 'the inline size lock does not lock the dock menu')
   checkboxes[0].props.onChange({ target: { checked: true } })
   assert.deepEqual(calls.change.at(-1), { locked: true })
   checkboxes[1].props.onChange({ target: { checked: true } })
-  assert.deepEqual(calls.change.at(-1), { sizeLocked: true })
+  assert.deepEqual(calls.change.at(-1), { sizeLocks: { dock: true } })
   assert.equal(checkboxes[2].props.checked, true)
   checkboxes[2].props.onChange({ target: { checked: false } })
   assert.deepEqual(calls.progress, [false])
-  for (const [label, key] of [['恢复默认位置', 'position'], ['恢复默认大小', 'size'], ['暂时隐藏', 'hide'], ['全部重置', 'all']]) {
+  for (const [label, key] of [['恢复默认位置', 'position'], ['恢复当前默认大小', 'size'], ['暂时隐藏', 'hide'], ['全部重置', 'all']]) {
     buttonByText(tree, label)[0].props.onClick()
     assert.ok(calls[key] >= 1, `${label} must call its handler`)
   }
   assert.equal(calls.close, 1)
 
+  // While the context panel is hidden, the same menu edits the inline surface.
+  const inlineTree = internals.NarratorMenu({ ...menuProps, surface: 'inline', currentWidth: 520, progressEnabled: true })
+  assert.match(textOf(inlineTree), /面板宽度 · 上下文隐藏时|520 px|字号 · 上下文隐藏时|15 px/)
+  const inlineRanges = nodesOf(inlineTree).filter((node) => node.type === 'input' && node.props.type === 'range')
+  assert.deepEqual(inlineRanges.map((node) => node.props.value), [520, 15, 75], 'the inline menu shows only inline width and font size')
+  assert.equal(inlineRanges[0].props.disabled, true, 'inline size lock disables its own width slider')
+  assert.equal(inlineRanges[1].props.disabled, true, 'inline size lock disables its own font slider')
+  assert.notEqual(inlineRanges[2].props.disabled, true, 'opacity stays editable')
+  const inlineCheckboxes = nodesOf(inlineTree).filter((node) => node.type === 'input' && node.props.type === 'checkbox')
+  assert.equal(inlineCheckboxes[1].props.checked, true)
+  assert.equal(buttonByText(inlineTree, '恢复当前默认大小')[0].props.disabled, true)
+
+  // A size lock on one layout must never disable the other layout's controls.
+  const dockLockedAppearance = internals.normalizeAppearance({
+    widths: { dock: 320, inline: 520 }, fontSizes: { dock: 13, inline: 15 },
+    sizeLocks: { dock: true, inline: false }, opacity: 75, locked: true,
+  })
   const lockedTree = internals.NarratorMenu({
-    appearance: internals.normalizeAppearance({ fontSize: 13, opacity: 75, locked: true, sizeLocked: true }),
-    style: 'natural', currentWidth: 300, left: 40, top: 50, menuRef: null,
-    progressEnabled: false,
+    ...menuProps, appearance: dockLockedAppearance, surface: 'dock', currentWidth: 320, progressEnabled: false,
     onStyleChange() {}, onChange() {}, onProgressChange() {}, onClose() {}, onResetPosition() {}, onResetSize() {}, onHide() {}, onResetAll() {},
   })
   const lockedRanges = nodesOf(lockedTree).filter((node) => node.type === 'input' && node.props.type === 'range')
-  assert.equal(lockedRanges[0].props.disabled, true, 'width slider is disabled by size lock')
-  assert.equal(lockedRanges[1].props.disabled, true, 'font-size slider is disabled by size lock')
+  assert.equal(lockedRanges[0].props.disabled, true, 'dock width slider is disabled by the dock size lock')
+  assert.equal(lockedRanges[1].props.disabled, true, 'dock font slider is disabled by the dock size lock')
   assert.notEqual(lockedRanges[2].props.disabled, true, 'opacity stays editable when only size is locked')
-  assert.equal(buttonByText(lockedTree, '恢复默认大小')[0].props.disabled, true)
+  assert.equal(buttonByText(lockedTree, '恢复当前默认大小')[0].props.disabled, true)
   const lockedCheckboxes = nodesOf(lockedTree).filter((node) => node.type === 'input' && node.props.type === 'checkbox')
   assert.equal(lockedCheckboxes[0].props.checked, true)
   assert.equal(lockedCheckboxes[1].props.checked, true)
   assert.equal(lockedCheckboxes[2].props.checked, false)
+  const otherLayout = internals.NarratorMenu({
+    ...menuProps, appearance: dockLockedAppearance, surface: 'inline', currentWidth: 520, progressEnabled: false,
+    onStyleChange() {}, onChange() {}, onProgressChange() {}, onClose() {}, onResetPosition() {}, onResetSize() {}, onHide() {}, onResetAll() {},
+  })
+  const otherRanges = nodesOf(otherLayout).filter((node) => node.type === 'input' && node.props.type === 'range')
+  assert.notEqual(otherRanges[0].props.disabled, true, 'a dock size lock must not disable inline width')
+  assert.notEqual(otherRanges[1].props.disabled, true, 'a dock size lock must not disable inline font size')
+  assert.equal(buttonByText(otherLayout, '恢复当前默认大小')[0].props.disabled, false)
 })
 
 test('first-run hint explains right-click settings and supports permanent opt-out', () => {
@@ -833,13 +902,13 @@ test('snap target accepts only the panel top-left within an 18px radius of the d
   assert.match(clientSource, /if \(snapped\) \{\s*\/\/ Rejoin the automatic dock slot[\s\S]*setSettings\(\{ left: null, top: null, manualMode: null \}\)/)
 })
 
-test('inline width adapts to narration length, respects explicit width and narrow containers', () => {
+test('inline width adapts to narration length and inline font, with independent explicit widths', () => {
   const { exports } = loadClientBundle()
-  const { computeLayout } = exports.__internals
+  const { computeLayout, normalizeAppearance } = exports.__internals
   const composerRect = { left: 280, top: 644, width: 1140, height: 172 }
   const alignRect = { ...composerRect, right: 1420 }
   const input = {
-    settings: { left: null, top: null, manualMode: null, width: null },
+    settings: normalizeAppearance({}),
     mode: 'inline', contextRect: null, asideRect: null, composerRect, alignRect, vw: 1536, vh: 816,
   }
   const mediumText = '正在核对结果并定位原因。'
@@ -849,18 +918,81 @@ test('inline width adapts to narration length, respects explicit width and narro
   const long = computeLayout({ ...input, contentText: longText })
   assert.equal(empty.width, 300)
   assert.ok(medium.width > empty.width && medium.width < long.width, 'width grows with text length')
-  assert.equal(long.width, 420, 'automatic inline width is capped well below the old 760px strip')
+  const expectedLong = Math.round(220 + Array.from(longText).length * 12.5)
+  assert.equal(long.width, expectedLong, 'automatic inline width now grows up to 960px')
+  assert.ok(long.width > 420, 'long inline narration is no longer capped at the old 420px')
   assert.equal(medium.left + medium.width, alignRect.right)
   assert.equal(long.left + long.width, alignRect.right)
 
   const narrow = computeLayout({ ...input, alignRect: { left: 300, top: 600, width: 340 }, composerRect: { left: 300, top: 640, width: 340, height: 100 }, contentText: longText })
-  assert.equal(narrow.width, 316, 'container width wins over the 300–420px preference')
+  assert.equal(narrow.width, 316, 'container width still wins over automatic sizing')
   assert.equal(narrow.left + narrow.width, 640, 'right edge stays inside the composer card')
 
   const explicit = computeLayout({
-    ...input, settings: { left: null, top: null, manualMode: null, width: 640 }, contentText: '短句',
+    ...input, settings: normalizeAppearance({ widths: { inline: 640 } }), contentText: '短句',
   })
-  assert.equal(explicit.width, 640, 'an explicit user width is not reduced to the 420px automatic cap')
+  assert.equal(explicit.width, 640, 'an explicit inline width is not reduced to automatic length sizing')
+
+  const oversized = computeLayout({ ...input, contentText: '长'.repeat(120) })
+  assert.equal(oversized.width, 960, 'automatic inline width is capped at 960px when the container allows it')
+  assert.equal(oversized.left + oversized.width, alignRect.right)
+
+  const split = normalizeAppearance({
+    widths: { dock: 320, inline: null },
+    fontSizes: { dock: 11, inline: 16 },
+  })
+  const inlineWithSplitFont = computeLayout({ ...input, settings: split, contentText: longText })
+  assert.equal(inlineWithSplitFont.width, Math.round(220 + Array.from(longText).length * 16), 'inline uses inline font size, not dock font size')
+  const dockedWithSplit = computeLayout({
+    settings: split,
+    mode: 'dock', contextRect: { left: 1221, top: 128, width: 300, height: 414, right: 1521, bottom: 542 },
+    composerRect, vw: 1536, vh: 816, actualHeight: 84,
+  })
+  assert.equal(dockedWithSplit.mode, 'dock')
+  assert.equal(dockedWithSplit.width, 320, 'dock uses dock width, not the inline width/font length')
+
+  const inlineExplicit = computeLayout({
+    ...input, settings: normalizeAppearance({ widths: { dock: 900, inline: 640 } }), contentText: '短句',
+  })
+  assert.equal(inlineExplicit.width, 640, 'inline does not inherit a dock-only width override')
+})
+
+test('panel renders the font size and surface marker for the layout currently in use', () => {
+  const { exports } = loadClientBundle()
+  const internals = exports.__internals
+  const settings = internals.normalizeAppearance({
+    widths: { dock: 320, inline: 640 },
+    fontSizes: { dock: 12, inline: 16 },
+    sizeLocks: { dock: true, inline: false },
+  })
+  const base = {
+    current, active: current, runStatus: 'running', style: 'natural',
+    progress: internals.computeProgress(null, 'running'), settings,
+    position: { left: 10, top: 20, width: 300, ready: true },
+    panelRef: null, onContextMenu() {}, onDragStart() {},
+  }
+  const dock = internals.NarratorPanel({ ...base, mode: 'dock' })
+  const inline = internals.NarratorPanel({ ...base, mode: 'inline' })
+  const strip = internals.NarratorPanel({ ...base, mode: 'strip' })
+  assert.equal(dock.props['data-surface'], 'dock')
+  assert.equal(dock.props.style['--tn-font-size'], '12px')
+  assert.equal(inline.props['data-surface'], 'inline')
+  assert.equal(inline.props.style['--tn-font-size'], '16px')
+  assert.equal(strip.props['data-surface'], 'inline', 'a moved strip uses the inline size settings')
+  assert.equal(strip.props.style['--tn-font-size'], '16px')
+  assert.match(clientSource, /var surface = surfaceValues\(settings, surfaceKeyFor\(mode\)\)/)
+  assert.match(clientSource, /'--tn-font-size': surface\.fontSize \+ 'px'/)
+})
+
+test('dragging freezes only the dragged surface size and reset-size targets only the open layout', () => {
+  assert.match(clientSource, /var dragSurface = surfaceKeyFor\(layout\.mode\)/)
+  assert.match(clientSource, /var dragSize = surfaceValues\(settings, dragSurface\)/)
+  assert.match(clientSource, /if \(dragSize\.width === null\) \{\s*frozenWidths = \{\}\s*frozenWidths\[dragSurface\] = Math\.round\(panelWidth\)/)
+  assert.match(clientSource, /if \(frozenWidths\) dragPatch\.widths = frozenWidths/)
+  assert.doesNotMatch(clientSource, /width: !settings\.sizeLocked && settings\.width === null/)
+  assert.match(clientSource, /var menuSurface = surfaceKeyFor\(layout\.mode\)/)
+  assert.match(clientSource, /resetSize\.widths\[menuSurface\] = null\s*resetSize\.fontSizes\[menuSurface\] = DEFAULT_FONT_SIZE/)
+  assert.match(clientSource, /appearance: settings,\s*surface: menuSurface,/)
 })
 
 test('inline visual shift untransforms measurement and aligns to the composer/todo right edge', () => {
@@ -955,4 +1087,13 @@ test('locked narrator blocks drag before selection and progress text carries ton
   assert.match(clientSource, /\.tn-progress\.is-tone-low \.tn-progress-value\{color:#ea580c/)
   assert.match(clientSource, /\.tn-progress\.is-tone-mid \.tn-progress-value\{color:#ca8a04/)
   assert.match(clientSource, /\.tn-progress\.is-tone-high \.tn-progress-value\{color:#0284c7/)
+})
+
+test('narrator surfaces hide while a DSH modal portal such as the image lightbox is open', () => {
+  const selector = 'body:has(> [role="dialog"][aria-modal="true"])'
+  const css = loadClientBundle().exports.__internals.CSS
+  assert.ok(css.includes(selector + ' .tn-panel'), 'docked panel must yield to modal previews')
+  assert.ok(css.includes(selector + ' .tn-tip'), 'first-run tip must yield to modal previews')
+  assert.ok(css.includes(selector + ' .tn-menu'), 'portaled context menu must yield to modal previews')
+  assert.match(css, /body:has\(> \[role="dialog"\]\[aria-modal="true"\]\) \.tn-panel,.*\{visibility:hidden!important;pointer-events:none!important\}/)
 })

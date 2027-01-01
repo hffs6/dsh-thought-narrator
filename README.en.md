@@ -6,7 +6,15 @@ Thought Narrator adds a quiet, plain-language commentary layer to **DeepSeek Har
 
 It is not a raw chain-of-thought transcript and not a timer. By default, local rules provide immediate placeholder narration, then a lightweight auxiliary model refines the reasoning-stage sentence when needed. Progress combines the session task checklist, the turn lifecycle, and a model estimate that can be disabled independently.
 
-> **Current version: 0.7.0** · Not yet published to npm or a plugin marketplace; load it from source · No third-party runtime dependencies
+> **Current version: 0.8.0** · Not yet published to npm or a plugin marketplace; load it from source · No third-party runtime dependencies
+
+## Why this plugin exists
+
+When using AI day to day, the thinking stage often exposes a long stream of fragmented internal steps. It is hard to tell at a glance whether the assistant is comparing approaches, editing code, checking a result, or preparing a tool call. We did not want more raw chain-of-thought; we wanted one line that can be scanned immediately: **what it is doing right now, and what it is trying to accomplish**. When the session has a task checklist, progress also accounts for that checklist and whether the turn has actually finished, so unfinished work never jumps to 100%.
+
+![A real raw development trace filled with fragmented thinking, edits, and command output](docs/screenshots/motivation-raw-trace.png)
+
+_Figure 2 is a real trace captured during development: fragmented internal records easily drown out the current action; Thought Narrator compresses them into one glanceable sentence._
 
 ## Screenshots
 
@@ -16,11 +24,11 @@ These are real captures from the current release running in Windows DSH, focused
 
 ![Thought Narrator in the new-conversation standby state, waiting for the model to start thinking](docs/screenshots/narrator-idle.png)
 
-**Context panel visible: docked below the session panel; this completed state shows the purple `100% · Task complete` bar**
+**Context panel visible: docked below the session panel**
 
 ![Thought Narrator docked below the context panel, showing the completed state with a purple progress bar and 100% Task complete](docs/screenshots/narrator-docked.png)
 
-**Context panel hidden: back above the task box and right-aligned with the composer**
+**Context panel hidden: back in normal flow above the composer, right-aligned with it**
 
 ![Thought Narrator above the task box without covering the composer or thinking status](docs/screenshots/narrator-inline.png)
 
@@ -36,21 +44,26 @@ _This capture uses the real compact-phrase mode; longer narration is visibly tru
 
 **Running: a concrete action and phase; "Progress unknown" until checklist data exists**
 
-![Thought Narrator running in the understanding phase, analyzing progress and deciding the next concrete action, with progress unknown](docs/screenshots/narrator-running.png)
+![Thought Narrator running in the checking-result phase, saying it is checking returned tool results and deciding the next step, with progress unknown](docs/screenshots/narrator-running.png)
 
 **Stopped: keeps the last action and shows a red aborted marker**
 
 ![Thought Narrator in the stopped state, pausing this step until the next decision, with a red aborted label](docs/screenshots/narrator-stopped.png)
 
-**Right-click settings panel: sentence style, width, font size, opacity, position and size locks, and the progress-estimation switch**
+**Right-click settings (context hidden): width, font size, and size lock apply only to the current layout**
 
-![Thought Narrator right-click settings panel with natural sentences and compact phrases, width, font size, opacity, lock options, and the task-progress estimation switch](docs/screenshots/narrator-settings.png)
+![Thought Narrator right-click settings showing width, font size, and size lock for the context-hidden layout](docs/screenshots/narrator-settings.png)
+
+**Right-click settings (context visible): the same menu switches to the docked layout's size controls**
+
+![Thought Narrator right-click settings showing width, font size, and size lock for the context-visible layout](docs/screenshots/narrator-settings-visible.png)
 
 ## Highlights
 
 - **Concrete instead of vague “thinking…” text**: for example, “Comparing the available options and selecting the most suitable approach.” The prompt discourages repeatedly falling back to “Understanding the goal of this step.”
 - **Docks below the context panel when it is visible**: if DSH renders its session side panel, the narrator sits beneath it. When the context panel is closed, the narrator returns to normal document flow above the task box, without covering the composer, activity status, or message timestamp.
-- **Compact and adjustable**: the fallback strip auto-sizes between 300 and 420 px based on sentence length. The context menu adjusts position, width, font size, opacity, sentence style, and separates position locking from size locking.
+- **Two sizes, remembered separately**: the dock shown with the context panel and the inline bar shown without it store independent width, font size, and size-lock settings. Automatic width follows the narration length and that layout's font size, up to 960 px, so enlarging text in the dock no longer unexpectedly widens the inline bar. The context menu edits only the layout currently in use, and dragging keeps that layout's current size.
+- **No bleed-through above modal previews**: when DSH opens a full-screen modal portal such as the image lightbox, the narrator, first-run tip, and context menu hide and stop receiving pointer input, then restore automatically when the preview closes.
 - **Progress based on task content**: an auxiliary model estimates how much of the current in-progress task is complete using the checklist, a recent reasoning excerpt, and tool summaries. Total progress is `(completed items + current-item estimate) / total items`.
 - **No false 100% and a conservative fallback**: when every checklist item is checked but the turn is still running, the display caps at `90% · Wrapping up`. Only a real turn-complete event shows `100% · Task complete`. If estimation is disabled, pending, or fails, the active item contributes 10% and is labeled as a task estimate.
 - **Metered auxiliary usage**: reported input, cache read/write, output, and total tokens for estimator calls are stored with the progress state so the extra cost can be inspected.
@@ -61,7 +74,7 @@ _This capture uses the real compact-phrase mode; longer narration is visibly tru
 
 The narrator appears below the DSH session panel, right-aligned with the context card. As long as the session panel is actually visible, the narrator prefers this position regardless of whether the turn has started or every checklist item is already complete.
 
-- Default width is 300 px; an explicitly chosen width takes precedence.
+- Default width is 300 px. Use the context menu to adjust the width and font size for the **context-visible** layout; explicit widths can go up to 960 px.
 - After dragging, the narrator snaps back only when its top-left corner is released within roughly 18 px of the default dock slot.
 - **Reset position** in the context menu clears manual coordinates and restores automatic placement.
 
@@ -74,11 +87,11 @@ Narrator → task box → prompt composer
 ```
 
 - The client registers in `conversation.input.dock` with `order: -10`, before DSH's built-in task-dock slot.
-- Automatic width is `clamp(220 + characters × font-size × 0.9, 300, 420)` px, constrained by the available container width. Explicit user width wins.
+- Automatic width is `clamp(220 + characters × current-layout font-size, 300, 960)` px, constrained by the available container width; characters are counted from the current narration text only. The hidden layout stores its own width (240–960 px) and font size (11–24 px), and a manually dragged bar keeps that inline size.
 - It right-aligns with the task box when visible, otherwise with the prompt composer.
 - This path uses neither fixed positioning over the conversation nor backdrop blur.
 
-> A manually dragged position is preserved as a user-positioned floating layer. Use **Reset position** in the context menu to return to automatic layout.
+> Position lock is shared by both layouts; size lock, width, and font size belong separately to **context-visible** and **context-hidden**. A manually dragged position is preserved as a user-positioned floating layer. Use **Reset position** in the context menu to return to automatic layout. Legacy shared widths migrate to the dock; legacy font size and size lock apply to both layouts.
 
 ## Installation and enabling
 
@@ -118,13 +131,13 @@ On first display, a small hint explains that the narrator can be configured with
 | Setting | Behavior |
 | --- | --- |
 | Sentence style | Switch between **Natural sentence** and **Compact phrase**; synchronized with the DSH settings section |
-| Panel width | Automatic: 300 px when docked and 300–420 px in normal flow; manual range 240–760 px |
-| Font size | 11–16 px, default 12.5 px |
+| Panel width (current layout) | Docked: 300 px automatically, narrower if space is tight. Hidden: automatic from narration length and font size, 300–960 px. Manual range 240–960 px |
+| Font size (current layout) | 11–24 px, default 12.5 px; stored separately for docked and inline layouts |
 | Background opacity | 45%–100%, default 90% |
 | Lock position | Prevents dragging only; size can still be changed |
-| Lock size | Prevents width and font-size changes only; dragging and sentence style still work |
+| Lock size (current layout) | Disables that layout's width/font-size sliders and **Reset current size**; the other layout's size remains editable, and dragging or changing sentence style still works |
 | Reset position | Clears manual coordinates and restores docked/normal-flow placement |
-| Reset size | Clears the size lock, restores automatic width and default font size; keeps opacity and position lock |
+| Reset current size | Restores only the current layout's automatic width and 12.5 px font; leaves the other layout, size lock, opacity, and position lock unchanged |
 | Hide temporarily | Hides the narrator and hint; use **Settings → Thought Narrator → Show Thought Narrator** to restore it |
 | Reset all | Clears position, size, opacity, sentence style, hidden state, and the “don't show again” preference; keeps the progress-estimation switch |
 
@@ -278,7 +291,7 @@ Edit the `config` of the `thought-narrator` entry in `cordis.patch.yml`, then re
 
 - **Session plugin state**: narration entries, stage, run state, step, task names, and progress-estimate results are stored as the ignored plugin record `plugin:thought-narrator/state` in the current DSH session log, with projection key `thoughtNarrator`. The raw reasoning excerpt is not stored.
 - **Estimator usage**: progress state stores `source`, `fraction`, `call`, `updatedAt`, per-call `tokens`, and per-turn `turnUsage` for checking auxiliary usage. These describe estimator calls only, not main-model usage, and are not converted to money.
-- **Browser preferences**: `:style`, `:appearance` (position, width, font size, opacity, locks, hidden state, first-run hint state), and the separate `:progress-estimate` switch are stored in browser local storage for the current page origin.
+- **Browser preferences**: `:style`, `:appearance` (position, per-layout width/font-size/size-lock, shared opacity/position lock, hidden and first-run hint state), and the separate `:progress-estimate` switch are stored in browser local storage for the current page origin.
 - **Content sent to models**: both auxiliary features call only through DSH's `llm` service. Reasoning polishing sends at most the last 1200 characters of reasoning. Progress estimation sends the task checklist, current in-progress item, at most 480 characters of reasoning, and at most 6 tool summaries. These excerpts come from the main model's streaming reasoning text and may contain task details or context; they are sent to the model provider you configured.
 - **No additional telemetry**: the plugin creates no third-party service, telemetry, or upload channel. If you export or sync DSH session logs, plugin records inside those sessions are included.
 - The UI shows only the current narration entry. Internally retained history is used for recovery and AI context; there is no visible history list.
@@ -353,9 +366,9 @@ dsh-thought-narrator/
 
 Current version:
 
-- `npm test`: **45 tests passed** (32 client tests; 13 host/pure-function tests).
+- `npm test`: **48 tests passed** (35 client tests; 13 host/pure-function tests).
 - `npm run check`: passed; all four runtime scripts pass syntax checks.
-- Coverage includes: estimates apply only to the matching in-progress item, are monotonic and capped, fallback and completed/aborted states, progress colors, estimator switch persistence and route permissions, cancelling pending calls when disabled, reusing task evidence after re-enabling, idempotent token normalization, model-failure fallback, docked and normal-flow layouts, context-menu settings, position/size locks, first-run hint, and constraints against a full-page MutationObserver or continuous animation.
+- Coverage includes: estimates apply only to the matching in-progress item, are monotonic and capped, fallback and completed/aborted states, progress colors, estimator switch persistence and route permissions, cancelling pending calls when disabled, reusing task evidence after re-enabling, idempotent token normalization, model-failure fallback, docked and normal-flow layouts, per-layout width/font-size/size-lock separation and legacy-preference migration, context-menu settings, first-run hint, CSS rules hiding floating surfaces during modal portals, and constraints against a full-page MutationObserver or continuous animation.
 
 ### What was observed in the running app
 
