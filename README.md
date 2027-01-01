@@ -41,6 +41,10 @@ _这是开发过程中的真实轨迹截图：注意力很容易被零散的内�
 
 ![思考旁白处于进行中状态，提示正在检查相关代码与接口，进度未知](docs/screenshots/narrator-running.png)
 
+**准备工具：在执行前说明下一步要做什么**
+
+![思考旁白处于进行中准备工具状态，提示准备执行命令以验证改动或收集运行信息，进度未知](docs/screenshots/narrator-tool-step.png)
+
 **已中止：保留最后动作并显示红色中止标记**
 
 ![思考旁白已中止，显示暂停这一步并等待下一步决定，底部为红色已中止标记](docs/screenshots/narrator-stopped.png)

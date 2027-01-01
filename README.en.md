@@ -41,6 +41,10 @@ Real screenshots from the current version running in Windows DSH.
 
 ![Thought Narrator in the running state, checking code and interfaces, with progress unknown](docs/screenshots/narrator-running.png)
 
+**Preparing a tool call: says what the next step is meant to do before running it**
+
+![Thought Narrator preparing a tool call, explaining that it will run a command to verify changes or gather runtime information, with progress unknown](docs/screenshots/narrator-tool-step.png)
+
 **Stopped: keeps the last action and shows a red stopped marker**
 
 ![Thought Narrator stopped, showing the last action and a red stopped label](docs/screenshots/narrator-stopped.png)
