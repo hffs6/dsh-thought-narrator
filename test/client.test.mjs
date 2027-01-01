@@ -919,8 +919,8 @@ test('inline width adapts to narration length and inline font, with independent 
   assert.equal(empty.width, 300)
   assert.ok(medium.width > empty.width && medium.width < long.width, 'width grows with text length')
   const expectedLong = Math.round(220 + Array.from(longText).length * 12.5)
-  assert.equal(long.width, expectedLong, 'automatic inline width now grows up to 960px')
-  assert.ok(long.width > 420, 'long inline narration is no longer capped at the old 420px')
+  assert.equal(long.width, expectedLong, 'automatic inline width grows with the narration text')
+  assert.ok(long.width > 420, 'long inline narration is not capped at a narrow fixed strip')
   assert.equal(medium.left + medium.width, alignRect.right)
   assert.equal(long.left + long.width, alignRect.right)
 
@@ -934,7 +934,7 @@ test('inline width adapts to narration length and inline font, with independent 
   assert.equal(explicit.width, 640, 'an explicit inline width is not reduced to automatic length sizing')
 
   const oversized = computeLayout({ ...input, contentText: '长'.repeat(120) })
-  assert.equal(oversized.width, 960, 'automatic inline width is capped at 960px when the container allows it')
+  assert.equal(oversized.width, 1116, 'automatic inline width expands to the available container width, not an arbitrary 960px cap')
   assert.equal(oversized.left + oversized.width, alignRect.right)
 
   const split = normalizeAppearance({
@@ -955,6 +955,16 @@ test('inline width adapts to narration length and inline font, with independent 
     ...input, settings: normalizeAppearance({ widths: { dock: 900, inline: 640 } }), contentText: '短句',
   })
   assert.equal(inlineExplicit.width, 640, 'inline does not inherit a dock-only width override')
+})
+
+test('collapsed-context strip never hides narration with ellipsis and wraps when the line is full', () => {
+  const css = loadClientBundle().exports.__internals.CSS
+  const rule = css.match(/\.tn-panel\.is-strip \.tn-current-text,\.tn-panel\.is-strip \.tn-empty\{([^}]+)\}/)
+  assert.ok(rule, 'strip text rule exists')
+  assert.match(rule[1], /white-space:normal/)
+  assert.match(rule[1], /overflow:visible/)
+  assert.match(rule[1], /overflow-wrap:anywhere/)
+  assert.doesNotMatch(rule[1], /text-overflow:ellipsis|white-space:nowrap|overflow:hidden/)
 })
 
 test('panel renders the font size and surface marker for the layout currently in use', () => {

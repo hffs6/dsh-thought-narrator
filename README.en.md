@@ -6,7 +6,7 @@ Thought Narrator adds a quiet, plain-language commentary layer to **DeepSeek Har
 
 It is not a raw chain-of-thought transcript and not a timer. By default, local rules provide immediate placeholder narration, then a lightweight auxiliary model refines the reasoning-stage sentence when needed. Progress combines the session task checklist, the turn lifecycle, and a model estimate that can be disabled independently.
 
-> **Current version: 0.8.0** · Not yet published to npm or a plugin marketplace; load it from source · No third-party runtime dependencies
+> **Current version: 0.8.1** · Not yet published to npm or a plugin marketplace; load it from source · No third-party runtime dependencies
 
 ## Why this plugin exists
 
@@ -30,9 +30,9 @@ These are real captures from the current release running in Windows DSH, focused
 
 **Context panel hidden: back in normal flow above the composer, right-aligned with it**
 
-![Thought Narrator above the task box without covering the composer or thinking status](docs/screenshots/narrator-inline.png)
+![Thought Narrator above the composer, growing with its text and showing the full sentence without truncation](docs/screenshots/narrator-inline.png)
 
-_This capture uses the real compact-phrase mode; longer narration is visibly truncated in the narrow strip._
+_With the context panel hidden, the narrator grows with its text; when the available width is reached, it wraps inside the card instead of truncating the narration with an ellipsis._
 
 **Full-width conversation with no visible task box: the narrator right-aligns above the composer and shows the purple completed state**
 
@@ -62,7 +62,7 @@ _This capture uses the real compact-phrase mode; longer narration is visibly tru
 
 - **Concrete instead of vague “thinking…” text**: for example, “Comparing the available options and selecting the most suitable approach.” The prompt discourages repeatedly falling back to “Understanding the goal of this step.”
 - **Docks below the context panel when it is visible**: if DSH renders its session side panel, the narrator sits beneath it. When the context panel is closed, the narrator returns to normal document flow above the task box, without covering the composer, activity status, or message timestamp.
-- **Two sizes, remembered separately**: the dock shown with the context panel and the inline bar shown without it store independent width, font size, and size-lock settings. Automatic width follows the narration length and that layout's font size, up to 960 px, so enlarging text in the dock no longer unexpectedly widens the inline bar. The context menu edits only the layout currently in use, and dragging keeps that layout's current size.
+- **Two sizes, remembered separately**: the dock shown with the context panel and the inline bar shown without it store independent width, font size, and size-lock settings. Automatic width follows the narration length and that layout's font size. With the context panel hidden, it grows up to the available container width rather than stopping at a fixed 960 px, then wraps inside the card so the full sentence stays visible. Explicit widths remain user-adjustable from 240–960 px, and enlarging text in the dock no longer unexpectedly widens the inline bar. The context menu edits only the layout currently in use, and dragging keeps that layout's current size.
 - **No bleed-through above modal previews**: when DSH opens a full-screen modal portal such as the image lightbox, the narrator, first-run tip, and context menu hide and stop receiving pointer input, then restore automatically when the preview closes.
 - **Progress based on task content**: an auxiliary model estimates how much of the current in-progress task is complete using the checklist, a recent reasoning excerpt, and tool summaries. Total progress is `(completed items + current-item estimate) / total items`.
 - **No false 100% and a conservative fallback**: when every checklist item is checked but the turn is still running, the display caps at `90% · Wrapping up`. Only a real turn-complete event shows `100% · Task complete`. If estimation is disabled, pending, or fails, the active item contributes 10% and is labeled as a task estimate.
@@ -87,7 +87,7 @@ Narrator → task box → prompt composer
 ```
 
 - The client registers in `conversation.input.dock` with `order: -10`, before DSH's built-in task-dock slot.
-- Automatic width is `clamp(220 + characters × current-layout font-size, 300, 960)` px, constrained by the available container width; characters are counted from the current narration text only. The hidden layout stores its own width (240–960 px) and font size (11–24 px), and a manually dragged bar keeps that inline size.
+- Automatic width first estimates `220 + characters × current-layout font-size` px, then constrains it to the available container width (the aligned region minus 24 px of padding); when that width is below 300 px it uses the available width directly. The hidden layout has no fixed 960 px automatic-width cap; when the text does not fit on one line it wraps in full instead of truncating with an ellipsis. Characters are counted from the current narration text only. Explicit widths remain adjustable from 240–960 px and the hidden layout keeps its own font size (11–24 px); a manually dragged bar retains its inline size.
 - It right-aligns with the task box when visible, otherwise with the prompt composer.
 - This path uses neither fixed positioning over the conversation nor backdrop blur.
 
@@ -131,7 +131,7 @@ On first display, a small hint explains that the narrator can be configured with
 | Setting | Behavior |
 | --- | --- |
 | Sentence style | Switch between **Natural sentence** and **Compact phrase**; synchronized with the DSH settings section |
-| Panel width (current layout) | Docked: 300 px automatically, narrower if space is tight. Hidden: automatic from narration length and font size, 300–960 px. Manual range 240–960 px |
+| Panel width (current layout) | Docked: 300 px automatically, narrower if space is tight. Hidden: grows automatically from narration length and font size up to the available container width (no fixed 960 px automatic cap), then wraps. Explicit manual range 240–960 px |
 | Font size (current layout) | 11–24 px, default 12.5 px; stored separately for docked and inline layouts |
 | Background opacity | 45%–100%, default 90% |
 | Lock position | Prevents dragging only; size can still be changed |
@@ -366,9 +366,9 @@ dsh-thought-narrator/
 
 Current version:
 
-- `npm test`: **48 tests passed** (35 client tests; 13 host/pure-function tests).
+- `npm test`: **49 tests passed** (36 client tests; 13 host/pure-function tests).
 - `npm run check`: passed; all four runtime scripts pass syntax checks.
-- Coverage includes: estimates apply only to the matching in-progress item, are monotonic and capped, fallback and completed/aborted states, progress colors, estimator switch persistence and route permissions, cancelling pending calls when disabled, reusing task evidence after re-enabling, idempotent token normalization, model-failure fallback, docked and normal-flow layouts, per-layout width/font-size/size-lock separation and legacy-preference migration, context-menu settings, first-run hint, CSS rules hiding floating surfaces during modal portals, and constraints against a full-page MutationObserver or continuous animation.
+- Coverage includes: estimates apply only to the matching in-progress item, are monotonic and capped, fallback and completed/aborted states, progress colors, estimator switch persistence and route permissions, cancelling pending calls when disabled, reusing task evidence after re-enabling, idempotent token normalization, model-failure fallback, docked and normal-flow layouts, context-hidden width growth up to the available container width with wrap instead of ellipsis, per-layout width/font-size/size-lock separation and legacy-preference migration, context-menu settings, first-run hint, CSS rules hiding floating surfaces during modal portals, and constraints against a full-page MutationObserver or continuous animation.
 
 ### What was observed in the running app
 
