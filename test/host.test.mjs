@@ -300,7 +300,7 @@ async function invokeProgressRoute(route, method, body, peer) {
 
 test('progress estimator uses model fraction, sends bounded evidence, and measures reported tokens', async () => {
   const calls = []
-  const answers = ['{"fraction":0.72}', '{"fraction":0.31}']
+  const answers = ['{"fractions":[0.72]}', '{"fractions":[0.31]}']
   const h = makeHarness({
     ai: { enabled: false },
     progressEstimate: {
@@ -453,4 +453,165 @@ test('progress estimation switch guards access, cancels pending work, and resume
   assert.equal(post.status, 405)
   assert.equal(post.headers.allow, 'GET, POST')
   await h.stop()
+})
+
+test('combined auxiliary call returns narration plus every active fraction in one request', async () => {
+  const calls = []
+  const answers = [
+    '{"narration":"正在并行修改进度条、合并旁白请求并补充测试。","fractions":[0.2,0.6]}',
+    '{"narration":"已完成两项主要改动，正在核对测试结果并准备发布。","fractions":[1.0,0.9]}',
+  ]
+  const h = makeHarness({
+    ai: {
+      enabled: true, provider: 'mock-provider', model: 'mock-mini', autoSelect: false,
+      debounceMs: 250, minIntervalMs: 500, timeoutMs: 1000, maxTokens: 48, maxChars: 1200, maxCallsPerStep: 3,
+    },
+    progressEstimate: {
+      enabled: true, debounceMs: 300, minIntervalMs: 1000, timeoutMs: 1000,
+      maxTokens: 64, maxCallsPerTurn: 8, minEvidenceChars: 1, maxChars: 1200,
+    },
+  })
+  h.ctx.llm = {
+    stream(options) {
+      calls.push(options)
+      const index = calls.length - 1
+      return (async function* () {
+        yield { type: 'text-delta', text: answers[index] }
+        if (index === 0) {
+          yield { type: 'usage', usage: { inputTokens: 120, cacheReadTokens: 30, cacheWriteTokens: 5, outputTokens: 12 } }
+        } else {
+          yield { type: 'usage', usage: { inputTokens: 150, cacheReadTokens: 20, cacheWriteTokens: 2, outputTokens: 14 } }
+        }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      })()
+    },
+  }
+  await h.start()
+  const session = { id: 'session-combined' }
+  const agent = { session }
+  h.emit('agent/assistant-stream', { agent, frame: { type: 'start', attemptId: 'c1', turn: 0, step: 0 } })
+  h.emit('agent/assistant-stream', {
+    agent,
+    frame: { type: 'chunk', attemptId: 'c1', chunk: { type: 'reasoning-delta', text: '我先核对当前接口和任务清单，然后并行修改进度条、合并旁白请求，最后补充测试并核对结果。' } },
+  })
+  h.emit('session/event', session, {
+    type: 'todo/write',
+    data: {
+      todos: [
+        { content: '设计多任务结构', status: 'completed' },
+        { content: '实现进度条', status: 'in_progress' },
+        { content: '合并旁白请求', status: 'in_progress' },
+        { content: '运行完整验证', status: 'pending' },
+      ],
+    },
+  })
+  await tick(380)
+  assert.equal(calls.length, 1, 'one reasoning turn with progress active makes only one auxiliary call')
+  assert.equal(calls[0].purpose, 'thought-narrator-combined')
+  assert.equal(calls[0].maxTokens, 88)
+  const prompt = calls[0].messages[0].content[0].text
+  assert.match(calls[0].system, /"narration"/)
+  assert.match(calls[0].system, /"fractions"/)
+  assert.match(prompt, /实现进度条/)
+  assert.match(prompt, /合并旁白请求/)
+  let state = h.state(session)
+  assert.equal(state.activeId !== null, true)
+  assert.equal(state.entries.at(-1).source, 'ai')
+  assert.equal(state.entries.at(-1).text, '正在并行修改进度条、合并旁白请求并补充测试。')
+  assert.equal(state.progress.source, 'model')
+  assert.equal(state.progress.call, 1)
+  assert.deepEqual(state.progress.active.map((item) => [item.task, item.fraction]), [['实现进度条', 0.2], ['合并旁白请求', 0.6]])
+  assert.equal(state.progress.tokens.totalTokens, 167)
+  assert.equal(state.progress.turnUsage.totalTokens, 167)
+  await tick(1100)
+  assert.equal(calls.length, 1, 'the combined call also satisfies narration, so no second thought-narrator call may follow')
+
+  h.emit('agent/assistant-stream', {
+    agent,
+    frame: { type: 'chunk', attemptId: 'c1', chunk: { type: 'reasoning-delta', text: '测试已经逐个运行，界面和宿主都在核对边界情况，现在继续处理剩余项目。' } },
+  })
+  await tick(1100)
+  assert.equal(calls.length, 2)
+  assert.equal(calls[1].purpose, 'thought-narrator-combined')
+  state = h.state(session)
+  assert.equal(state.progress.call, 2)
+  assert.deepEqual(state.progress.active.map((item) => [item.task, item.fraction]), [['实现进度条', 0.98], ['合并旁白请求', 0.9]])
+  assert.equal(state.progress.turnUsage.totalTokens, 353)
+  assert.equal(state.entries.at(-1).text, '已完成两项主要改动，正在核对测试结果并准备发布。')
+  await h.stop()
+})
+
+test('a host restart mid-turn resumes checklist, progress budget, backoff, and accumulated usage', async () => {
+  const config = {
+    ai: { enabled: false },
+    progressEstimate: {
+      enabled: true, debounceMs: 300, minIntervalMs: 1000, timeoutMs: 1000,
+      maxTokens: 48, maxCallsPerTurn: 4, minEvidenceChars: 1, maxChars: 1200,
+    },
+  }
+  const session = { id: 'session-resume-progress' }
+  const agent = { session }
+  const calls1 = []
+  const h1 = makeHarness(config)
+  h1.ctx.llm = {
+    listProviders: () => [{ id: 'mock-provider' }],
+    listModels: async () => [{ id: 'mock-mini' }],
+    stream(options) {
+      calls1.push(options)
+      return (async function* () {
+        yield { type: 'text-delta', text: '{"fractions":[0.4,0.2]}' }
+        yield { type: 'usage', usage: { inputTokens: 80, cacheReadTokens: 10, cacheWriteTokens: 1, outputTokens: 9 } }
+        yield { type: 'finish', reason: 'stop' }
+      })()
+    },
+  }
+  await h1.start()
+  h1.emit('agent/assistant-stream', { agent, frame: { type: 'start', attemptId: 'r1', turn: 0, step: 0 } })
+  h1.emit('agent/assistant-stream', {
+    agent,
+    frame: { type: 'chunk', attemptId: 'r1', chunk: { type: 'reasoning-delta', text: '正在同时处理两个子任务，先读取接口，再核对当前实现和边界场景。' } },
+  })
+  h1.emit('session/event', session, {
+    type: 'todo/write',
+    data: { todos: [{ content: '任务A', status: 'in_progress' }, { content: '任务B', status: 'in_progress' }, { content: '收尾', status: 'pending' }] },
+  })
+  await tick(380)
+  assert.equal(calls1.length, 1)
+  const saved = structuredClone(h1.state(session))
+  assert.equal(saved.runStatus, 'running')
+  assert.ok(saved.resume, 'a running snapshot carries opaque resume data for the next host process')
+  assert.equal(saved.progress.call, 1)
+  assert.equal(saved.progress.turnUsage.totalTokens, 100)
+  await h1.stop()
+
+  const calls2 = []
+  const h2 = makeHarness(config)
+  h2.projections.set(session.id, saved)
+  h2.ctx.llm = {
+    listProviders: () => [{ id: 'mock-provider' }],
+    listModels: async () => [{ id: 'mock-mini' }],
+    stream(options) {
+      calls2.push(options)
+      return (async function* () {
+        yield { type: 'text-delta', text: '{"fractions":[0.75,0.6]}' }
+        yield { type: 'usage', usage: { inputTokens: 90, cacheReadTokens: 12, cacheWriteTokens: 2, outputTokens: 10 } }
+        yield { type: 'finish', reason: 'stop' }
+      })()
+    },
+  }
+  await h2.start()
+  h2.emit('agent/assistant-stream', {
+    agent,
+    frame: { type: 'chunk', attemptId: 'continued', chunk: { type: 'reasoning-delta', text: '重启后继续执行剩余步骤，核对真实进度估算和恢复情况。' } },
+  })
+  await tick(1100)
+  assert.equal(calls2.length, 1, 'the hydrated host continues estimating without waiting for a fresh todo/write')
+  const secondPrompt = calls2[0].messages[0].content[0].text
+  assert.match(secondPrompt, /任务A/)
+  assert.match(secondPrompt, /任务B/)
+  const after = h2.state(session)
+  assert.equal(after.progress.call, 2, 'the per-turn auxiliary call budget survives the restart')
+  assert.deepEqual(after.progress.active.map((item) => [item.task, item.fraction]), [['任务A', 0.75], ['任务B', 0.6]])
+  assert.equal(after.progress.turnUsage.totalTokens, 214)
+  await h2.stop()
 })

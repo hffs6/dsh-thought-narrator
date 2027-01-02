@@ -352,18 +352,22 @@ test('progress follows the task checklist while running and reaches 100% with a 
     { content: 'e', status: 'pending' },
   ]
   const baseline = plain(compute(items, 'running'))
-  assert.equal(baseline.done, 1.1, 'active item without a fresh model estimate uses the conservative 10% fallback')
+  assert.equal(baseline.done, 1, 'without a fresh estimate only completed items count; no made-up partial credit')
   assert.equal(baseline.total, 5)
-  assert.equal(baseline.percent, 22)
-  assert.equal(baseline.estimated, true)
+  assert.equal(baseline.percent, 20)
+  assert.equal(baseline.estimated, false)
   assert.equal(baseline.modelEstimated, false)
-  assert.equal(plain(compute([{ status: 'in_progress' }, { status: 'pending' }, { status: 'pending' }, { status: 'pending' }, { status: 'pending' }], 'running')).percent, 2, 'one in-progress item out of five uses the conservative partial baseline, not zero or a half-complete guess')
+  assert.equal(baseline.activeCount, 1)
+  assert.equal(baseline.completed, 1)
+  assert.equal(plain(compute([{ status: 'in_progress' }, { status: 'pending' }, { status: 'pending' }, { status: 'pending' }, { status: 'pending' }], 'running')).percent, 0, 'a single in-progress item without an estimate is not counted')
   assert.equal(plain(compute([{ status: 'completed' }, { status: 'completed' }, { status: 'pending' }], 'running')).percent, 66)
   assert.equal(plain(compute([{ status: 'completed' }, { status: 'completed' }, { status: 'pending' }], 'running')).tone, 'mid')
   assert.equal(plain(compute([{ status: 'completed' }, { status: 'completed' }, { status: 'completed' }, { status: 'pending' }], 'running')).tone, 'high')
   const allCheckedButRunning = plain(compute([{ status: 'completed' }, { status: 'completed' }, { status: 'completed' }], 'running'))
   assert.equal(allCheckedButRunning.tone, 'high', 'running must never use the terminal complete tone')
-  assert.equal(allCheckedButRunning.percent, 90, '100% is reserved for an actually finished turn')
+  assert.equal(allCheckedButRunning.percent, 99, 'the bar stays just short of 100% while the turn is still running')
+  assert.equal(allCheckedButRunning.done, 3)
+  assert.equal(allCheckedButRunning.finishing, true)
   assert.equal(allCheckedButRunning.finished, false)
   assert.equal(allCheckedButRunning.finishing, true)
   const doneWithStaleList = plain(compute(items, 'completed'))
@@ -380,68 +384,89 @@ test('progress follows the task checklist while running and reaches 100% with a 
   assert.equal(doneWithoutList.tone, 'complete')
   assert.equal(doneWithoutList.finished, true)
   const stopped = plain(compute(items, 'stopped'))
-  assert.equal(stopped.percent, 22)
+  assert.equal(stopped.percent, 20)
   assert.equal(stopped.tone, 'stopped')
   assert.equal(stopped.stopped, true)
   assert.equal(stopped.finished, false)
   assert.equal(stopped.finishing, false)
 })
 
-test('model estimates apply only to the same unfinished checklist state and are clearly bounded', () => {
+test('model estimates cover every active task and apply only to the same unfinished checklist state', () => {
   const { exports } = loadClientBundle()
   const { computeProgress, normalizeProgress } = exports.__internals
   const items = [
     { content: '检查客户端', status: 'completed' },
     { content: '接入真实进度估算', status: 'in_progress' },
+    { content: '验证多任务', status: 'in_progress' },
+    { content: '更新文档', status: 'pending' },
   ]
   const estimate = normalizeProgress({
-    source: 'model', activeIndex: 1, activeTask: '接入真实进度估算',
-    total: 2, completed: 1, fraction: 0.995, call: 4, updatedAt: 123,
+    source: 'model',
+    total: 4, completed: 1,
+    active: [
+      { index: 1, task: '接入真实进度估算', fraction: 0.9 },
+      { index: 2, task: '验证多任务', fraction: 0.995 },
+    ],
+    call: 4, updatedAt: 123,
+    turnUsage: { inputTokens: 120, outputTokens: 12, cacheReadTokens: 30, cacheWriteTokens: 5, totalTokens: 167 },
   })
-  assert.equal(estimate.fraction, 0.98, 'client caps a model estimate below certainty')
+  assert.equal(estimate.active.length, 2)
+  assert.equal(estimate.active[1].fraction, 0.98, 'client caps each model estimate below certainty')
+  assert.equal(estimate.turnUsage.totalTokens, 167)
+  const legacy = normalizeProgress({ source: 'model', activeIndex: 1, activeTask: '旧版任务', total: 2, completed: 1, fraction: 0.995 })
+  assert.equal(legacy.active[0].fraction, 0.98, 'a persisted single-task estimate is migrated into the multi-task shape')
   assert.equal(normalizeProgress({ source: 'rule', fraction: 0.5 }), null)
-  assert.equal(normalizeProgress({ source: 'model', activeIndex: 0, activeTask: 'x', total: 2, completed: 0, fraction: 1.2 }), null)
-  assert.equal(normalizeProgress({ source: 'model', activeIndex: 0, total: 2, completed: 0, fraction: 0.5 }), null)
+  assert.equal(normalizeProgress({ source: 'model', total: 2, completed: 0, active: [{ index: 0, task: 'x', fraction: 1.2 }] }), null)
+  assert.equal(normalizeProgress({ source: 'model', total: 2, completed: 0, active: [{ index: 0, fraction: 0.5 }] }), null)
   const withModel = plain(computeProgress(items, 'running', estimate))
-  assert.equal(withModel.done, 1.98)
-  assert.equal(withModel.rawPercent, 99)
-  assert.equal(withModel.percent, 90, 'a running estimate still never reaches 100%')
+  assert.equal(withModel.activeCount, 2)
+  assert.equal(withModel.done, 2.88)
+  assert.equal(withModel.rawPercent, 72)
+  assert.equal(withModel.percent, 72, 'the model estimate is shown directly instead of the old fixed 90% cap')
   assert.equal(withModel.tone, 'high')
   assert.equal(withModel.modelEstimated, true)
   assert.equal(withModel.estimated, true)
   assert.equal(withModel.activeTask, '接入真实进度估算')
-  const otherTask = plain(computeProgress(items, 'running', { ...estimate, activeTask: '旧任务' }))
+  assert.deepEqual(plain(withModel.active).map((item) => [item.task, item.fraction]), [['接入真实进度估算', 0.9], ['验证多任务', 0.98]])
+  const otherTask = plain(computeProgress(items, 'running', {
+    ...estimate,
+    active: [estimate.active[0], { ...estimate.active[1], task: '旧任务' }],
+  }))
   assert.equal(otherTask.modelEstimated, false, 'an estimate for another task must not be reused')
-  assert.equal(otherTask.done, 1.1)
+  assert.equal(otherTask.done, 1, 'an unusable estimate falls back to completed items only')
   const nextChecklist = plain(computeProgress(items, 'running', { ...estimate, completed: 0 }))
   assert.equal(nextChecklist.modelEstimated, false, 'an estimate for an older checklist must not be reused')
+  const oneActive = plain(computeProgress(items, 'running', { ...estimate, active: [estimate.active[0]] }))
+  assert.equal(oneActive.modelEstimated, false, 'estimates must cover the entire active-task set')
   const paused = plain(computeProgress(items, 'stopped', estimate))
   assert.equal(paused.tone, 'stopped')
   assert.equal(paused.stopped, true)
+  assert.equal(paused.finished, false)
 })
 
-test('progress view distinguishes model estimates from the conservative checklist fallback', () => {
+test('progress view distinguishes model estimates from completed-only checklist progress', () => {
   const { exports } = loadClientBundle()
   const { computeProgress, ProgressView } = exports.__internals
   const items = [
     { content: 'a', status: 'completed' },
     { content: 'b', status: 'in_progress' },
   ]
-  const estimate = { source: 'model', activeIndex: 1, activeTask: 'b', total: 2, completed: 1, fraction: 0.72 }
+  const estimate = { source: 'model', total: 2, completed: 1, active: [{ index: 1, task: 'b', fraction: 0.72 }] }
   const modeled = ProgressView({ progress: computeProgress(items, 'running', estimate), step: 6 })
   assert.equal(modeled.props['data-estimated'], 'true')
   assert.equal(modeled.props['data-model-estimated'], 'true')
   assert.equal(modeled.props['data-progress'], '86')
   assert.equal(textOf(byClass(modeled, 'tn-progress-label')[0]), '第 7 步 · 模型估算')
-  assert.equal(textOf(byClass(modeled, 'tn-progress-value')[0]), '≈ 86% · 1.72/2')
-  assert.match(modeled.props.title, /模型按实际进展估算.*接入|模型按实际进展估算.*当前项|模型按实际进展估算/)
+  assert.equal(textOf(byClass(modeled, 'tn-progress-value')[0]), '86% · 1.72/2')
+  assert.match(modeled.props.title, /模型按实际进展估算.*「b」72%/)
   const fallback = ProgressView({ progress: computeProgress(items, 'running'), step: 6 })
-  assert.equal(fallback.props['data-estimated'], 'true')
+  assert.equal(fallback.props['data-estimated'], 'false')
   assert.equal(fallback.props['data-model-estimated'], 'false')
-  assert.equal(fallback.props['data-progress'], '55')
-  assert.equal(textOf(byClass(fallback, 'tn-progress-label')[0]), '第 7 步 · 任务估算')
-  assert.equal(textOf(byClass(fallback, 'tn-progress-value')[0]), '≈ 55% · 1.1/2')
-  assert.match(fallback.props.title, /尚未得到模型估算.*10%/)
+  assert.equal(fallback.props['data-progress'], '50')
+  assert.equal(textOf(byClass(fallback, 'tn-progress-label')[0]), '第 7 步 · 任务进度')
+  assert.equal(textOf(byClass(fallback, 'tn-progress-value')[0]), '50% · 1/2')
+  assert.match(fallback.props.title, /尚未取得本轮模型估值.*只计入已完成项/)
+  assert.doesNotMatch(textOf(fallback), /≈|10%|保守值/)
 })
 
 test('progress estimate switch persists locally, syncs with the host route, and renders in Settings', async () => {
@@ -493,7 +518,8 @@ test('progress estimate switch persists locally, syncs with the host route, and 
   assert.equal(toggle.props['aria-checked'], 'false')
   assert.equal(textOf(toggle), '已关闭')
   assert.match(textOf(tree), /按实际任务估算进度/)
-  assert.match(textOf(tree), /额外调用轻量辅助模型/)
+  assert.match(textOf(tree), /同时估算所有「进行中」的子任务/)
+  assert.match(textOf(tree), /合并为一次请求/)
   toggle.props.onClick()
   assert.equal(store.get(internals.PROGRESS_KEY), '1')
   assert.equal(internals.readProgressEstimate(), true)
@@ -598,7 +624,7 @@ test('fallback inline mode renders directly in flow while overlays still use a p
   assert.match(clientSource, /manualMode: droppedMode/)
 })
 
-test('a running turn with every checklist item done shows 90 percent finishing, never 100 percent', () => {
+test('a running turn with every checklist item done shows N/N finishing, never 100 percent', () => {
   const { exports } = loadClientBundle()
   const internals = exports.__internals
   const progress = internals.computeProgress([{ status: 'completed' }, { status: 'completed' }], 'running')
@@ -609,13 +635,13 @@ test('a running turn with every checklist item done shows 90 percent finishing, 
     mode: 'inline', panelRef: null, onContextMenu() {}, onDragStart() {},
   })
   const bar = byClass(tree, 'tn-progress')[0]
-  assert.equal(bar.props['data-progress'], '90')
+  assert.equal(bar.props['data-progress'], '99')
   assert.equal(bar.props['data-tone'], 'high')
   assert.equal(bar.props['data-finished'], 'false')
   assert.equal(bar.props['data-finishing'], 'true')
-  assert.equal(textOf(byClass(tree, 'tn-progress-label')[0]), '等待任务收尾')
-  assert.equal(textOf(byClass(tree, 'tn-progress-value')[0]), '90% · 收尾中')
-  assert.equal(byClass(tree, 'tn-progress-fill')[0].props.style.width, '90%')
+  assert.equal(textOf(byClass(tree, 'tn-progress-label')[0]), '任务清单')
+  assert.equal(textOf(byClass(tree, 'tn-progress-value')[0]), '2/2 · 收尾中')
+  assert.equal(byClass(tree, 'tn-progress-fill')[0].props.style.width, '99%')
   assert.equal(textOf(byClass(tree, 'tn-status')[0]), '进行中 · 思考')
 })
 
